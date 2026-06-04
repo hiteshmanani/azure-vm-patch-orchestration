@@ -1,0 +1,908 @@
+{
+    "definition": {
+        "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+        "contentVersion": "1.0.0.0",
+        "triggers": {
+            "When_there_are_messages_in_a_queue_(V2)": {
+                "recurrence": {
+                    "interval": 1,
+                    "frequency": "Minute"
+                },
+                "evaluatedRecurrence": {
+                    "interval": 1,
+                    "frequency": "Minute"
+                },
+                "splitOn": "@triggerBody()?['QueueMessagesList']?['QueueMessage']",
+                "type": "ApiConnection",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                        }
+                    },
+                    "method": "get",
+                    "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('preMaintenanceMainQueue'))}/message_trigger"
+                }
+            }
+        },
+        "actions": {
+            "Main_Run_Scope": {
+                "actions": {
+                    "Check_if_Maintenence_Configuration_is_Empty": {
+                        "actions": {
+                            "Send_Empty_Maintenence_Config_Notification": {
+                                "type": "ApiConnection",
+                                "inputs": {
+                                    "host": {
+                                        "connection": {
+                                            "name": "@parameters('$connections')['office365']['connectionId']"
+                                        }
+                                    },
+                                    "method": "post",
+                                    "body": {
+                                        "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                        "Subject": "Test-Empty MC | @{parameters('customerName')}",
+                                        "Body": "<p class=\"editor-paragraph\">Hello,<br><br>No resources found in the maintenance run (@{variables('maintenenceConfig')}).<br>Skipping patch automation for the run scheduled on @{formatDateTime(addHours(variables('StartDateTime'),4),'f')}</p><br><p class=\"editor-paragraph\">Regards.</p>",
+                                        "Importance": "Normal"
+                                    },
+                                    "path": "/v2/Mail"
+                                }
+                            },
+                            "Terminate": {
+                                "runAfter": {
+                                    "Send_Empty_Maintenence_Config_Notification": [
+                                        "Succeeded"
+                                    ]
+                                },
+                                "type": "Terminate",
+                                "inputs": {
+                                    "runStatus": "Succeeded"
+                                }
+                            }
+                        },
+                        "runAfter": {
+                            "Fetch_VM_List_from_ARG_for_this_Run": [
+                                "Succeeded"
+                            ]
+                        },
+                        "else": {
+                            "actions": {
+                                "Parse_JSON": {
+                                    "type": "ParseJson",
+                                    "inputs": {
+                                        "content": "@body('Fetch_VM_List_from_ARG_for_this_Run')?['data']",
+                                        "schema": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "vmName": {
+                                                        "type": "string"
+                                                    },
+                                                    "vmID": {
+                                                        "type": "string"
+                                                    },
+                                                    "OS_Disk_ID": {
+                                                        "type": "string"
+                                                    },
+                                                    "OS_Disk_Name": {
+                                                        "type": "string"
+                                                    },
+                                                    "location": {
+                                                        "type": "string"
+                                                    },
+                                                    "Data_Disks": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                                "name": {
+                                                                    "type": "string"
+                                                                },
+                                                                "managedDisk": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "id": {
+                                                                            "type": "string"
+                                                                        }
+                                                                    },
+                                                                    "required": [
+                                                                        "id"
+                                                                    ]
+                                                                }
+                                                            },
+                                                            "required": [
+                                                                "name",
+                                                                "managedDisk"
+                                                            ]
+                                                        }
+                                                    }
+                                                },
+                                                "required": [
+                                                    "vmName",
+                                                    "vmID",
+                                                    "OS_Disk_ID",
+                                                    "location",
+                                                    "Data_Disks"
+                                                ]
+                                            }
+                                        }
+                                    }
+                                },
+                                "For_each_VM": {
+                                    "foreach": "@body('Parse_JSON')",
+                                    "actions": {
+                                        "Check_VM_PowerState": {
+                                            "actions": {
+                                                "Append_to_array_variable": {
+                                                    "type": "AppendToArrayVariable",
+                                                    "inputs": {
+                                                        "name": "turnedOnVMs",
+                                                        "value": "@items('For_each_VM')?['vmName']"
+                                                    }
+                                                },
+                                                "Turn_On_DeAllocated_VM": {
+                                                    "runAfter": {
+                                                        "Append_to_array_variable": [
+                                                            "Succeeded"
+                                                        ]
+                                                    },
+                                                    "type": "Http",
+                                                    "inputs": {
+                                                        "uri": "https://management.azure.com/subscriptions/@{split(items('For_each_VM')?['vmID'],'/')[2]}/resourceGroups/@{split(items('For_each_VM')?['vmID'],'/')[4]}/providers/Microsoft.Compute/virtualMachines/@{split(items('For_each_VM')?['vmID'],'/')[8]}/start?api-version=2024-11-01",
+                                                        "method": "POST",
+                                                        "authentication": {
+                                                            "type": "ManagedServiceIdentity"
+                                                        }
+                                                    },
+                                                    "runtimeConfiguration": {
+                                                        "contentTransfer": {
+                                                            "transferMode": "Chunked"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            "else": {
+                                                "actions": {}
+                                            },
+                                            "expression": {
+                                                "or": [
+                                                    {
+                                                        "contains": [
+                                                            "@items('For_each_VM')?['powerstate']",
+                                                            "PowerState/deallocated"
+                                                        ]
+                                                    },
+                                                    {
+                                                        "contains": [
+                                                            "@items('For_each_VM')?['powerstate']",
+                                                            "PowerState/stopped"
+                                                        ]
+                                                    }
+                                                ]
+                                            },
+                                            "type": "If"
+                                        },
+                                        "Create_Restore_Point_Collection": {
+                                            "runAfter": {
+                                                "Check_VM_PowerState": [
+                                                    "Succeeded"
+                                                ]
+                                            },
+                                            "type": "Http",
+                                            "inputs": {
+                                                "uri": "https://management.azure.com/subscriptions/@{split(items('For_each_VM')['vmID'],'/')[2]}/resourceGroups/@{split(items('For_each_VM')['vmID'],'/')[4]}/providers/Microsoft.Compute/restorePointCollections/@{concat(items('For_each_VM')['vmName'],'-patch-rpc')}?api-version=2024-11-01",
+                                                "method": "PUT",
+                                                "headers": {
+                                                    "Content-Type": "application/json"
+                                                },
+                                                "body": {
+                                                    "location": "@items('For_each_VM')?['location']",
+                                                    "properties": {
+                                                        "source": {
+                                                            "id": "@items('For_each_VM')?['vmID']"
+                                                        }
+                                                    }
+                                                },
+                                                "authentication": {
+                                                    "type": "ManagedServiceIdentity"
+                                                }
+                                            },
+                                            "runtimeConfiguration": {
+                                                "contentTransfer": {
+                                                    "transferMode": "Chunked"
+                                                }
+                                            }
+                                        },
+                                        "Create_Restore_Point": {
+                                            "runAfter": {
+                                                "Create_Restore_Point_Collection": [
+                                                    "Succeeded"
+                                                ]
+                                            },
+                                            "type": "Http",
+                                            "inputs": {
+                                                "uri": "https://management.azure.com/subscriptions/@{split(items('For_each_VM')['vmID'],'/')[2]}/resourceGroups/@{split(items('For_each_VM')['vmID'],'/')[4]}/providers/Microsoft.Compute/restorePointCollections/@{concat(items('For_each_VM')['vmName'],'-patch-rpc')}/restorePoints/@{concat(items('For_each_VM')?['vmName'],'-Patch-RestorePoint-',addHours(utcNow(),4,'yyyy-MM-ddTHH-mm-ss'))}?api-version=2024-11-01",
+                                                "method": "PUT",
+                                                "headers": {
+                                                    "Content-Type": "application/json"
+                                                },
+                                                "body": {
+                                                    "properties": {}
+                                                },
+                                                "authentication": {
+                                                    "type": "ManagedServiceIdentity"
+                                                }
+                                            },
+                                            "runtimeConfiguration": {
+                                                "contentTransfer": {
+                                                    "transferMode": "Chunked"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "runAfter": {
+                                        "Parse_JSON": [
+                                            "Succeeded"
+                                        ]
+                                    },
+                                    "type": "Foreach"
+                                },
+                                "arrayToJSON": {
+                                    "runAfter": {
+                                        "For_each_VM": [
+                                            "Succeeded"
+                                        ]
+                                    },
+                                    "type": "Select",
+                                    "inputs": {
+                                        "from": "@variables('turnedOnVMs')",
+                                        "select": {
+                                            "Started VMs": "@item()"
+                                        }
+                                    }
+                                },
+                                "VMs_to_be_Patched_Table": {
+                                    "runAfter": {
+                                        "arrayToJSON": [
+                                            "Succeeded"
+                                        ]
+                                    },
+                                    "type": "Table",
+                                    "inputs": {
+                                        "from": "@body('Parse_JSON')",
+                                        "format": "HTML",
+                                        "columns": [
+                                            {
+                                                "header": "Virtual Machines",
+                                                "value": "@item()['vmName']"
+                                            }
+                                        ]
+                                    }
+                                },
+                                "VMs_Turned_On_Table": {
+                                    "runAfter": {
+                                        "VMs_to_be_Patched_Table": [
+                                            "Succeeded"
+                                        ]
+                                    },
+                                    "type": "Table",
+                                    "inputs": {
+                                        "from": "@body('arrayToJSON')",
+                                        "format": "HTML"
+                                    }
+                                },
+                                "Send_an_email_(V2)-Success": {
+                                    "runAfter": {
+                                        "VMs_Turned_On_Table": [
+                                            "Succeeded"
+                                        ]
+                                    },
+                                    "type": "ApiConnection",
+                                    "inputs": {
+                                        "host": {
+                                            "connection": {
+                                                "name": "@parameters('$connections')['office365']['connectionId']"
+                                            }
+                                        },
+                                        "method": "post",
+                                        "body": {
+                                            "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                            "Subject": "[TEST] Upcoming Patch Scheduled for VMs for under @{variables('maintenenceConfig')}| @{parameters('customerName')}",
+                                            "Body": "<p class=\"editor-paragraph\">TEST EMAIL<br><br>This is an automated notification that the following VM(s) are scheduled for patching, belonging to the @{variables('maintenenceConfig')} maintenance configuration on</p><p class=\"editor-paragraph\">@{formatDateTime(addHours(variables('StartDateTime'),4),'f')}</p><br><p class=\"editor-paragraph\">Table:<br>@{body('VMs_to_be_Patched_Table')}</p><br><p class=\"editor-paragraph\">@{if(equals(length(variables('turnedOnVMs')),0),'All VMs in the maintenence scope are running already','The Following VMs were turned on as well for the patching activity: ')}</p><p class=\"editor-paragraph\">@{body('VMs_Turned_On_Table')}</p><br><p class=\"editor-paragraph\">Maintenance will begin shortly.<br><br>Regards.</p>",
+                                            "Importance": "Normal"
+                                        },
+                                        "path": "/v2/Mail"
+                                    }
+                                }
+                            }
+                        },
+                        "expression": {
+                            "and": [
+                                {
+                                    "equals": [
+                                        "@body('Fetch_VM_List_from_ARG_for_this_Run')?['totalRecords']",
+                                        0
+                                    ]
+                                }
+                            ]
+                        },
+                        "type": "If"
+                    },
+                    "Fetch_VM_List_from_ARG_for_this_Run": {
+                        "runAfter": {
+                            "Delete_message_from_aum-premaintenance_queue": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "Http",
+                        "inputs": {
+                            "uri": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2024-04-01",
+                            "method": "POST",
+                            "headers": {
+                                "Content-Type": "application/json"
+                            },
+                            "body": {
+                                "subscriptions": "@variables('subscriptionIds')",
+                                "query": "maintenanceresources | where type =~ 'microsoft.maintenance/applyupdates' | where properties.correlationId == '@{variables('correlationID')}' | parse id with *'virtualmachines/'vmName'/providers/'* | extend vmID = tolower(tostring(properties.resourceId))| project vmName, vmID | join kind=leftouter  (resources | where type =~ 'microsoft.compute/virtualmachines' | extend OS_Disk_Name = properties.storageProfile.osDisk.name | extend OS_Disk_ID = properties.storageProfile.osDisk.managedDisk.id | extend Data_Disks = properties.storageProfile.dataDisks | extend vmID =  tolower(tostring(id)) | extend powerstate = properties.extended.instanceView.powerState.code | project vmName = name, vmID, OS_Disk_Name, OS_Disk_ID, Data_Disks, location, powerstate ) on vmID | project vmName, vmID, OS_Disk_ID, OS_Disk_Name, Data_Disks, location, powerstate"
+                            },
+                            "authentication": {
+                                "type": "ManagedServiceIdentity"
+                            }
+                        },
+                        "runtimeConfiguration": {
+                            "contentTransfer": {
+                                "transferMode": "Chunked"
+                            }
+                        }
+                    },
+                    "Delete_message_from_aum-premaintenance_queue": {
+                        "runAfter": {
+                            "Put_a_message_on_aum-premaintenance-logs_queue": [
+                                "Succeeded",
+                                "Failed",
+                                "TimedOut"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "delete",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('preMaintenanceMainQueue'))}/messages/@{encodeURIComponent(variables('messageID'))}",
+                            "queries": {
+                                "popreceipt": "@variables('popReceipt')"
+                            }
+                        }
+                    },
+                    "Put_a_message_on_aum-premaintenance-logs_queue": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": "@variables('originalMessageText')",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('preMaintenanceLogsQueue'))}/messages"
+                        }
+                    }
+                },
+                "runAfter": {
+                    "Initialize_variables": [
+                        "Succeeded"
+                    ]
+                },
+                "type": "Scope"
+            },
+            "Notify_Failure_Scope": {
+                "actions": {
+                    "Send_an_email_(V2)": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['office365']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                "Subject": "❗PRE-PATCH WORKFLOW FAILED – @{variables('maintenenceConfig')}| @{parameters('customerName')}",
+                                "Body": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Pre-Patch Logic App run has failed for the maintenance config @{variables('maintenenceConfig')}</p><br><p class=\"editor-paragraph\">Details:</p><br><p class=\"editor-paragraph\">Correlation ID: @{variables('correlationID')}</p><p class=\"editor-paragraph\">Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>",
+                                "Importance": "Normal"
+                            },
+                            "path": "/v2/Mail"
+                        }
+                    },
+                    "Post_message_in_a_chat_or_channel": {
+                        "runAfter": {
+                            "Send_an_email_(V2)": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['teams']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "recipient": "@parameters('teamsFailureRecipient')",
+                                "messageBody": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Pre-Patch Logic App run has failed for the maintenance config @{variables('maintenenceConfig')}<br><br>Details:<br><br>Correlation ID: @{variables('correlationID')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>"
+                            },
+                            "path": "/beta/teams/conversation/message/poster/@{encodeURIComponent('User')}/location/@{encodeURIComponent('Group chat')}"
+                        }
+                    }
+                },
+                "runAfter": {
+                    "Main_Run_Scope": [
+                        "TimedOut",
+                        "Failed"
+                    ]
+                },
+                "type": "Scope"
+            },
+            "originalMessageText": {
+                "runAfter": {},
+                "type": "InitializeVariable",
+                "inputs": {
+                    "variables": [
+                        {
+                            "name": "originalMessageText",
+                            "type": "string",
+                            "value": "@{triggerBody()?['MessageText']}"
+                        }
+                    ]
+                }
+            },
+            "Retreiving_Message-Text_as_JSON1": {
+                "runAfter": {
+                    "originalMessageText": [
+                        "Succeeded"
+                    ]
+                },
+                "type": "ParseJson",
+                "inputs": {
+                    "content": "@variables('originalMessageText')",
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "topic": {
+                                "type": "string"
+                            },
+                            "subject": {
+                                "type": "string"
+                            },
+                            "data": {
+                                "type": "object",
+                                "properties": {
+                                    "CorrelationId": {
+                                        "type": "string"
+                                    },
+                                    "MaintenanceConfigurationId": {
+                                        "type": "string"
+                                    },
+                                    "StartDateTime": {
+                                        "type": "string"
+                                    },
+                                    "EndDateTime": {
+                                        "type": "string"
+                                    },
+                                    "CancellationCutOffDateTime": {
+                                        "type": "string"
+                                    },
+                                    "ResourceSubscriptionIds": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "eventType": {
+                                "type": "string"
+                            },
+                            "dataVersion": {
+                                "type": "string"
+                            },
+                            "metadataVersion": {
+                                "type": "string"
+                            },
+                            "eventTime": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "Initialize_variables": {
+                "runAfter": {
+                    "Retreiving_Message-Text_as_JSON1": [
+                        "Succeeded"
+                    ]
+                },
+                "type": "InitializeVariable",
+                "inputs": {
+                    "variables": [
+                        {
+                            "name": "correlationID",
+                            "type": "string",
+                            "value": "@{body('Retreiving_Message-Text_as_JSON1')?['data']?['CorrelationId']}"
+                        },
+                        {
+                            "name": "StartDateTime",
+                            "type": "string",
+                            "value": "@{body('Retreiving_Message-Text_as_JSON1')?['data']?['StartDateTime']}"
+                        },
+                        {
+                            "name": "maintenenceConfig",
+                            "type": "string",
+                            "value": "@{body('Retreiving_Message-Text_as_JSON1')?['subject']}"
+                        },
+                        {
+                            "name": "subscriptionIds",
+                            "type": "array",
+                            "value": "@body('Retreiving_Message-Text_as_JSON1')?['data']?['ResourceSubscriptionIds']"
+                        },
+                        {
+                            "name": "turnedOnVMs",
+                            "type": "array"
+                        },
+                        {
+                            "name": "messageID",
+                            "type": "string",
+                            "value": "@{triggerBody()?['MessageId']}"
+                        },
+                        {
+                            "name": "popReceipt",
+                            "type": "string",
+                            "value": "@{triggerBody()?['PopReceipt']}"
+                        }
+                    ]
+                }
+            },
+            "Notify_Faiiled_to_retrieve_originalMessageText_Scope": {
+                "actions": {
+                    "Send_an_email_(V2)_-_originalMessageTextFailure": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['office365']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                "Subject": "❗PRE-PATCH WORKFLOW FAILED  | @{parameters('customerName')} | Failed to retrieve originalMessageText Scope",
+                                "Body": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Pre-Patch Logic App run has failed in Account - @{parameters('customerName')}<br>Please check the post aum-premaintenance-logs queue and Run History.<br><br>Details:<br><br>Message ID: @{triggerBody()?['MessageId']}<br>Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>",
+                                "Importance": "Normal"
+                            },
+                            "path": "/v2/Mail"
+                        }
+                    },
+                    "Post_message_in_a_chat__-_Notify_Faiiled_to_retrieve_originalMessageText": {
+                        "runAfter": {
+                            "Send_an_email_(V2)_-_originalMessageTextFailure": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['teams']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "recipient": "@parameters('teamsFailureRecipient')",
+                                "messageBody": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Pre-Patch Logic App run has failed for the customer: @{parameters('customerName')}<br><br>Details:<br>Please check the post aum-premaintenance-logs queue<br>Failure Step: Failed to retrieve originalMessageText Scope<br><br>Message ID: @{triggerBody()?['MessageId']}<br>Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>"
+                            },
+                            "path": "/beta/teams/conversation/message/poster/@{encodeURIComponent('User')}/location/@{encodeURIComponent('Group chat')}"
+                        }
+                    },
+                    "Put_a_message_on_aum-premaintenance-logs_queue-Failed_to_retrieve_originalMessag": {
+                        "runAfter": {
+                            "Post_message_in_a_chat__-_Notify_Faiiled_to_retrieve_originalMessageText": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": "@variables('originalMessageText')",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('preMaintenanceLogsQueue'))}/messages"
+                        }
+                    },
+                    "Delete_message_from_aum-premaintenance_queue-Failed_to_retrieve_originalMessage": {
+                        "runAfter": {
+                            "Put_a_message_on_aum-premaintenance-logs_queue-Failed_to_retrieve_originalMessag": [
+                                "Succeeded",
+                                "TimedOut",
+                                "Failed"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "delete",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('preMaintenanceMainQueue'))}/messages/@{encodeURIComponent(triggerBody()?['MessageId'])}",
+                            "queries": {
+                                "popreceipt": "@triggerBody()?['PopReceipt']"
+                            }
+                        }
+                    }
+                },
+                "runAfter": {
+                    "originalMessageText": [
+                        "TimedOut",
+                        "Failed"
+                    ]
+                },
+                "type": "Scope"
+            },
+            "Notify_Failure_Scope-Retreiving_Message-Text_as_JSON1": {
+                "actions": {
+                    "Send_an_email_(V2)_-_Retreiving_Message-Text_as_JSON1_Failure": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['office365']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                "Subject": "❗PRE-PATCH WORKFLOW FAILED  | @{parameters('customerName')} | Failure Retreiving Message-Text as JSON1",
+                                "Body": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Pre-Patch Logic App run has failed in Account - @{parameters('customerName')}<br>Please check the post aum-premaintenance-logs queue<br><br>Details:<br><br>Message ID: @{triggerBody()?['MessageId']}<br>Failure Scope-Retreiving Message-Text as JSON1<br>Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br><br>Please investigate.</p>",
+                                "Importance": "Normal"
+                            },
+                            "path": "/v2/Mail"
+                        }
+                    },
+                    "Post_message_in_a_chat__-_Notify_Faiiled_to_Retreiving_Message-Text_as_JSON": {
+                        "runAfter": {
+                            "Send_an_email_(V2)_-_Retreiving_Message-Text_as_JSON1_Failure": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['teams']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "recipient": "@parameters('teamsFailureRecipient')",
+                                "messageBody": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Pre-Patch Logic App run has failed for the customer: @{parameters('customerName')}</p><br><p class=\"editor-paragraph\">Please check the post aum-premaintenance-logs queue</p><p class=\"editor-paragraph\"><br>Details:<br><br>Failure Scope-Retreiving Message-Text as JSON1<br><br>Message ID: @{triggerBody()?['MessageId']}<br>Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>"
+                            },
+                            "path": "/beta/teams/conversation/message/poster/@{encodeURIComponent('User')}/location/@{encodeURIComponent('Group chat')}"
+                        }
+                    },
+                    "Put_a_message_on_aum-premaintenance-logs_queue-Failed_Retreiving_MsgText_json": {
+                        "runAfter": {
+                            "Post_message_in_a_chat__-_Notify_Faiiled_to_Retreiving_Message-Text_as_JSON": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": "@variables('originalMessageText')",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('preMaintenanceLogsQueue'))}/messages"
+                        }
+                    },
+                    "Delete_message_from_aum-premaintenance_queue-Failed_Retreiving_MsgText_json": {
+                        "runAfter": {
+                            "Put_a_message_on_aum-premaintenance-logs_queue-Failed_Retreiving_MsgText_json": [
+                                "Succeeded",
+                                "TimedOut",
+                                "Failed"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "delete",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('preMaintenanceMainQueue'))}/messages/@{encodeURIComponent(triggerBody()?['MessageId'])}",
+                            "queries": {
+                                "popreceipt": "@triggerBody()?['PopReceipt']"
+                            }
+                        }
+                    }
+                },
+                "runAfter": {
+                    "Retreiving_Message-Text_as_JSON1": [
+                        "TimedOut",
+                        "Failed"
+                    ]
+                },
+                "type": "Scope"
+            },
+            "Notify_Failure_Scope-Initialize_variables": {
+                "actions": {
+                    "Send_an_email_(V2)_-_Initialize_variables_Failure": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['office365']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                "Subject": "❗PRE-PATCH WORKFLOW FAILED  | | @{parameters('customerName')} | Failure Initialize variables",
+                                "Body": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Pre-Patch Logic App run has failed in Account - @{parameters('customerName')}<br>Please check the post aum-premaintenance-logs queue<br><br>Details:<br><br>Message ID: @{triggerBody()?['MessageId']}<br>Failure Scope-Initialise variables<br>Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>",
+                                "Importance": "Normal"
+                            },
+                            "path": "/v2/Mail"
+                        }
+                    },
+                    "Post_message_in_a_chat__-_Notify_Failed_to_Initialize_variables": {
+                        "runAfter": {
+                            "Send_an_email_(V2)_-_Initialize_variables_Failure": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['teams']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "recipient": "@parameters('teamsFailureRecipient')",
+                                "messageBody": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Pre-Patch Logic App run has failed for the customer: @{parameters('customerName')}</p><br><p class=\"editor-paragraph\">Please check the post aum-premaintenance-logs queue</p><p class=\"editor-paragraph\"><br>Details:<br><br>Failure Scope-Initialize variables<br><br>Message ID: @{triggerBody()?['MessageId']}<br>Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>"
+                            },
+                            "path": "/beta/teams/conversation/message/poster/@{encodeURIComponent('User')}/location/@{encodeURIComponent('Group chat')}"
+                        }
+                    },
+                    "Put_a_message_on_aum-premaintenance-logs_queue-Failed_to_Initialize_variables": {
+                        "runAfter": {
+                            "Post_message_in_a_chat__-_Notify_Failed_to_Initialize_variables": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": "@variables('originalMessageText')",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('preMaintenanceLogsQueue'))}/messages"
+                        }
+                    },
+                    "Delete_message_from_aum-premaintenance_queue-Failed_to_Initialize_variables": {
+                        "runAfter": {
+                            "Put_a_message_on_aum-premaintenance-logs_queue-Failed_to_Initialize_variables": [
+                                "Succeeded",
+                                "Failed",
+                                "TimedOut"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "delete",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('preMaintenanceMainQueue'))}/messages/@{encodeURIComponent(triggerBody()?['MessageId'])}",
+                            "queries": {
+                                "popreceipt": "@triggerBody()?['PopReceipt']"
+                            }
+                        }
+                    }
+                },
+                "runAfter": {
+                    "Initialize_variables": [
+                        "TimedOut",
+                        "Failed"
+                    ]
+                },
+                "type": "Scope"
+            }
+        },
+        "outputs": {},
+        "parameters": {
+            "customerName": {
+                "defaultValue": "Customer Name",
+                "type": "String"
+            },
+            "primaryContact1": {
+                "defaultValue": "<primary-contact@example.com>",
+                "type": "String"
+            },
+            "primaryContact2": {
+                "defaultValue": "<secondary-contact@example.com>",
+                "type": "String"
+            },
+            "storageAccountName": {
+                "defaultValue": "<storage-account-name>",
+                "type": "String"
+            },
+            "preMaintenanceMainQueue": {
+                "defaultValue": "aum-premaintenance",
+                "type": "String"
+            },
+            "preMaintenanceLogsQueue": {
+                "defaultValue": "aum-premaintenance-logs",
+                "type": "String"
+            },
+            "teamsFailureRecipient": {
+                "defaultValue": "<teams-chat-or-channel-id>",
+                "type": "String"
+            },
+            "$connections": {
+                "type": "Object",
+                "defaultValue": {}
+            }
+        }
+    },
+    "parameters": {
+        "$connections": {
+            "type": "Object",
+            "value": {
+                "azurequeues": {
+                    "id": "/subscriptions/<subscription-id>/providers/Microsoft.Web/locations/<region>/managedApis/azurequeues",
+                    "connectionId": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Web/connections/azurequeues",
+                    "connectionName": "azurequeues",
+                    "connectionProperties": {
+                        "authentication": {
+                            "type": "ManagedServiceIdentity"
+                        }
+                    }
+                },
+                "office365": {
+                    "id": "/subscriptions/<subscription-id>/providers/Microsoft.Web/locations/<region>/managedApis/office365",
+                    "connectionId": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Web/connections/office365",
+                    "connectionName": "office365"
+                },
+                "teams": {
+                    "id": "/subscriptions/<subscription-id>/providers/Microsoft.Web/locations/<region>/managedApis/teams",
+                    "connectionId": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Web/connections/teams",
+                    "connectionName": "teams"
+                }
+            }
+        }
+    }
+}

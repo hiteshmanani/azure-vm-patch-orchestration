@@ -1,0 +1,19 @@
+{
+  "id": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Maintenance/maintenanceConfigurations/<maintenance-configuration-name>/providers/microsoft.maintenance/applyupdates/<run-id>",
+  "topic": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Maintenance/maintenanceConfigurations/<maintenance-configuration-name>",
+  "subject": "<maintenance-configuration-name>",
+  "data": {
+    "CorrelationId": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Maintenance/maintenanceConfigurations/<maintenance-configuration-name>/providers/microsoft.maintenance/applyupdates/<run-id>",
+    "MaintenanceConfigurationId": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Maintenance/maintenanceConfigurations/<maintenance-configuration-name>",
+    "StartDateTime": "2026-01-15T22:00:00Z",
+    "EndDateTime": "2026-01-16T01:00:00Z",
+    "CancellationCutOffDateTime": "2026-01-15T21:59:00Z",
+    "ResourceSubscriptionIds": [
+      "<subscription-id>"
+    ]
+  },
+  "eventType": "Microsoft.Maintenance.PreMaintenanceEvent",
+  "eventTime": "2026-01-15T21:30:00Z",
+  "dataVersion": "1.0",
+  "metadataVersion": "1"
+}

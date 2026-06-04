@@ -1,0 +1,43 @@
+patchinstallationresources
+| where type =~ 'microsoft.compute/virtualmachines/patchinstallationresults'
+| where properties.maintenanceRunId == '<correlation-id>'
+| parse id with * 'Machines/' resourceName '/patchInstallationResults/' *
+| parse id with * '/patchInstallationResults/' resultID
+| extend ErrorMessage = pack_array(properties.errorDetails.message, properties.errorDetails.details)
+| extend TotalUpdates = toint(properties.installedPatchCount)
+    + toint(properties.failedPatchCount)
+    + toint(properties.pendingPatchCount)
+    + toint(properties.excludedPatchCount)
+    + toint(properties.notSelectedPatchCount)
+| extend UpdatesInstalled = strcat(toint(properties.installedPatchCount), ' out of ', TotalUpdates)
+| extend status = tostring(properties.status)
+| project resourceName, properties.status, UpdatesInstalled, ErrorMessage, resultID, status
+| join kind=leftouter (
+    patchinstallationresources
+    | where type =~ 'microsoft.compute/virtualmachines/patchinstallationresults/softwarepatches'
+    | parse id with * 'Machines/' resourceName '/patchInstallationResults/' *
+    | parse id with * '/patchInstallationResults/' resultID '/' *
+    | extend patchName = tostring(properties.patchName)
+    | extend installationState = tostring(properties.installationState)
+    | project resourceName, installationState, patchName, resultID
+) on resultID, resourceName
+| summarize
+    FailedUpdates = make_list_if(patchName, installationState == 'Failed', 1000),
+    InstalledUpdates = make_list_if(patchName, installationState == 'Installed', 1000),
+    NotSelectedUpdates = make_list_if(patchName, installationState == 'NotSelected', 1000),
+    ExcludedUpdates = make_list_if(patchName, installationState == 'Excluded', 1000),
+    PendingUpdates = make_list_if(patchName, installationState == 'Pending', 1000),
+    Updates_Installed = any(UpdatesInstalled),
+    ErrorReason = any(ErrorMessage),
+    Status = any(status)
+    by resourceName, resultID
+| project
+    resourceName,
+    Status,
+    Updates_Installed,
+    InstalledUpdates = strcat_array(InstalledUpdates, ', '),
+    FailedUpdates = strcat_array(FailedUpdates, ', '),
+    NotSelectedUpdates = strcat_array(NotSelectedUpdates, ', '),
+    ExcludedUpdates = strcat_array(ExcludedUpdates, ', '),
+    PendingUpdates = strcat_array(PendingUpdates, ', '),
+    ErrorReason

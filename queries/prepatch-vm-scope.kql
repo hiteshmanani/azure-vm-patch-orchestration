@@ -1,0 +1,17 @@
+maintenanceresources
+| where type =~ 'microsoft.maintenance/applyupdates'
+| where properties.correlationId == '<correlation-id>'
+| parse id with * 'virtualmachines/' vmName '/providers/' *
+| extend vmID = tolower(tostring(properties.resourceId))
+| project vmName, vmID
+| join kind=leftouter (
+    resources
+    | where type =~ 'microsoft.compute/virtualmachines'
+    | extend OS_Disk_Name = properties.storageProfile.osDisk.name
+    | extend OS_Disk_ID = properties.storageProfile.osDisk.managedDisk.id
+    | extend Data_Disks = properties.storageProfile.dataDisks
+    | extend vmID = tolower(tostring(id))
+    | extend powerstate = properties.extended.instanceView.powerState.code
+    | project vmName = name, vmID, OS_Disk_Name, OS_Disk_ID, Data_Disks, location, powerstate
+) on vmID
+| project vmName, vmID, OS_Disk_ID, OS_Disk_Name, Data_Disks, location, powerstate

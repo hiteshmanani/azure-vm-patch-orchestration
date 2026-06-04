@@ -1,0 +1,775 @@
+{
+    "definition": {
+        "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+        "contentVersion": "1.0.0.0",
+        "triggers": {
+            "When_there_are_messages_in_a_queue_(V2)": {
+                "recurrence": {
+                    "interval": 1,
+                    "frequency": "Minute"
+                },
+                "evaluatedRecurrence": {
+                    "interval": 1,
+                    "frequency": "Minute"
+                },
+                "splitOn": "@triggerBody()?['QueueMessagesList']?['QueueMessage']",
+                "type": "ApiConnection",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                        }
+                    },
+                    "method": "get",
+                    "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('postMaintenanceMainQueue'))}/message_trigger"
+                }
+            }
+        },
+        "actions": {
+            "Post_Patch_Main_Run": {
+                "actions": {
+                    "Call_To_ARG_-_Fetch_Results": {
+                        "runAfter": {
+                            "Delete_message_from_aum-postmaintenance_queue": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "Http",
+                        "inputs": {
+                            "uri": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01",
+                            "method": "POST",
+                            "body": {
+                                "subscriptions": "@variables('subscriptionIds')",
+                                "query": "patchinstallationresources| where type =~ 'microsoft.compute/virtualmachines/patchinstallationresults'| where properties.maintenanceRunId == '@{variables('correlationID')}' | parse id with * 'Machines/' resourceName '/patchInstallationResults/' * | parse id with * '/patchInstallationResults/' resultID | extend ErrorMessage = pack_array(properties.errorDetails.message, properties.errorDetails.details)| extend TotalUpdates = toint(properties.installedPatchCount) + toint(properties.failedPatchCount) + toint(properties.pendingPatchCount)+ toint(properties.excludedPatchCount)+ toint(properties.notSelectedPatchCount)| extend UpdatesInstalled = strcat(toint(properties.installedPatchCount),' out of ', TotalUpdates)| extend status = tostring(properties.status)  | project resourceName, properties.status, UpdatesInstalled, ErrorMessage, resultID,status| join kind=leftouter  (patchinstallationresources| where type =~ 'microsoft.compute/virtualmachines/patchinstallationresults/softwarepatches'| parse id with * 'Machines/' resourceName '/patchInstallationResults/' *| parse id with * '/patchInstallationResults/' resultID '/' *| extend patchName = tostring(properties.patchName)| extend installationState = tostring(properties.installationState)| project resourceName, installationState, patchName, resultID) on resultID, resourceName| summarize FailedUpdates = make_list_if(patchName, installationState == 'Failed',1000),InstalledUpdates = make_list_if(patchName, installationState == 'Installed',1000),NotSelectedUpdates = make_list_if(patchName, installationState == 'NotSelected',1000),ExcludedUpdates = make_list_if(patchName, installationState =='Excluded',1000),PendingUpdates = make_list_if(patchName, installationState == 'Pending',1000),Updates_Installed   = any(UpdatesInstalled),ErrorReason = any(ErrorMessage),  Status = any(status) by resourceName, resultID| project resourceName, Status, Updates_Installed,     InstalledUpdates   = strcat_array(InstalledUpdates, ', '),FailedUpdates = strcat_array(FailedUpdates, ', '),NotSelectedUpdates = strcat_array(NotSelectedUpdates, ', '),ExcludedUpdates    = strcat_array(ExcludedUpdates,', '),PendingUpdates     = strcat_array(PendingUpdates, ', '), ErrorReason"
+                            },
+                            "authentication": {
+                                "type": "ManagedServiceIdentity"
+                            }
+                        },
+                        "runtimeConfiguration": {
+                            "contentTransfer": {
+                                "transferMode": "Chunked"
+                            }
+                        }
+                    },
+                    "Condition": {
+                        "actions": {
+                            "Notify_Empty_Maintenence_Config_to_Team": {
+                                "type": "ApiConnection",
+                                "inputs": {
+                                    "host": {
+                                        "connection": {
+                                            "name": "@parameters('$connections')['office365']['connectionId']"
+                                        }
+                                    },
+                                    "method": "post",
+                                    "body": {
+                                        "To": "@{parameters('primaryContact1')}, @{parameters('primaryContact2')}",
+                                        "Subject": "TEST - No Post Patch Resourcees in @{variables('maintenenceConfig')}",
+                                        "Body": "<p class=\"editor-paragraph\">Hello,</p><br><p class=\"editor-paragraph\">The maintenance configuration @{variables('maintenenceConfig')} process is completed with status @{variables('status')}<br><br>No VMs present inside the Maintenance Configuration with:</p><p class=\"editor-paragraph\">Correlation ID: @{variables('correlationID')}</p><p class=\"editor-paragraph\"><br>For the run scheduled on @{formatDateTime(addHours(variables('StartDateTime'),4),'f')}</p><br><p class=\"editor-paragraph\">Please inform the Account Owner</p><br><p class=\"editor-paragraph\">Thank you.</p>",
+                                        "Importance": "High"
+                                    },
+                                    "path": "/v2/Mail"
+                                }
+                            },
+                            "Terminate": {
+                                "runAfter": {
+                                    "Notify_Empty_Maintenence_Config_to_Team": [
+                                        "Succeeded"
+                                    ]
+                                },
+                                "type": "Terminate",
+                                "inputs": {
+                                    "runStatus": "Succeeded"
+                                }
+                            }
+                        },
+                        "runAfter": {
+                            "Call_To_ARG_-_Fetch_Results": [
+                                "Succeeded"
+                            ]
+                        },
+                        "else": {
+                            "actions": {
+                                "Parse_JSON": {
+                                    "type": "ParseJson",
+                                    "inputs": {
+                                        "content": "@body('Call_To_ARG_-_Fetch_Results')?['data']",
+                                        "schema": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "resourceName": {
+                                                        "type": "string"
+                                                    },
+                                                    "Status": {
+                                                        "type": "string"
+                                                    },
+                                                    "Updates_Installed": {
+                                                        "type": "string"
+                                                    },
+                                                    "InstalledUpdates": {
+                                                        "type": "string"
+                                                    },
+                                                    "FailedUpdates": {
+                                                        "type": "string"
+                                                    },
+                                                    "NotSelectedUpdates": {
+                                                        "type": "string"
+                                                    },
+                                                    "ExcludedUpdates": {
+                                                        "type": "string"
+                                                    },
+                                                    "PendingUpdates": {
+                                                        "type": "string"
+                                                    },
+                                                    "ErrorReason": {
+                                                        "type": "array"
+                                                    }
+                                                },
+                                                "required": [
+                                                    "resourceName",
+                                                    "Status",
+                                                    "Updates_Installed",
+                                                    "InstalledUpdates",
+                                                    "FailedUpdates",
+                                                    "NotSelectedUpdates",
+                                                    "ExcludedUpdates",
+                                                    "PendingUpdates",
+                                                    "ErrorReason"
+                                                ]
+                                            }
+                                        }
+                                    }
+                                },
+                                "Create_CSV_table": {
+                                    "runAfter": {
+                                        "Parse_JSON": [
+                                            "Succeeded"
+                                        ]
+                                    },
+                                    "type": "Table",
+                                    "inputs": {
+                                        "from": "@body('Parse_JSON')",
+                                        "format": "CSV"
+                                    }
+                                },
+                                "Create_HTML_table": {
+                                    "runAfter": {
+                                        "Create_CSV_table": [
+                                            "Succeeded"
+                                        ]
+                                    },
+                                    "type": "Table",
+                                    "inputs": {
+                                        "from": "@body('Parse_JSON')",
+                                        "format": "HTML"
+                                    }
+                                },
+                                "Notify_PostPatch": {
+                                    "runAfter": {
+                                        "Create_HTML_table": [
+                                            "Succeeded"
+                                        ]
+                                    },
+                                    "type": "ApiConnection",
+                                    "inputs": {
+                                        "host": {
+                                            "connection": {
+                                                "name": "@parameters('$connections')['office365']['connectionId']"
+                                            }
+                                        },
+                                        "method": "post",
+                                        "body": {
+                                            "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                            "Subject": "[TEST] Post Patch Notification - @{variables('maintenenceConfig')}",
+                                            "Body": "<p class=\"editor-paragraph\"><br>This is an automated notification that Patching has been completed for the below VM belonging to the @{variables('maintenenceConfig')} maintenance configuration with the status @{variables('status')} on<br>@{formatDateTime(addHours(variables('EndDateTime'),4),'f')}<br><br>Please find the results below:<br>@{body('Create_HTML_table')}</p><br><p class=\"editor-paragraph\">Maintenance will begin shortly.<br><br>Regards.</p>",
+                                            "Attachments": [
+                                                {
+                                                    "Name": "@{variables('maintenenceConfig')}.csv",
+                                                    "ContentBytes": "@base64(binary(body('Create_CSV_table')))\r\n"
+                                                }
+                                            ],
+                                            "Importance": "Normal"
+                                        },
+                                        "path": "/v2/Mail"
+                                    }
+                                }
+                            }
+                        },
+                        "expression": {
+                            "and": [
+                                {
+                                    "equals": [
+                                        "@body('Call_To_ARG_-_Fetch_Results')?['totalRecords']",
+                                        0
+                                    ]
+                                }
+                            ]
+                        },
+                        "type": "If"
+                    },
+                    "Put_a_message_on_aum-postmaintenance-logs_queue": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": "@variables('originalMessageText')",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('postMaintenanceLogsQueue'))}/messages"
+                        }
+                    },
+                    "Delete_message_from_aum-postmaintenance_queue": {
+                        "runAfter": {
+                            "Put_a_message_on_aum-postmaintenance-logs_queue": [
+                                "Succeeded",
+                                "Failed",
+                                "TimedOut"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "delete",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('postMaintenanceMainQueue'))}/messages/@{encodeURIComponent(variables('messageID'))}",
+                            "queries": {
+                                "popreceipt": "@variables('popReceipt')"
+                            }
+                        }
+                    }
+                },
+                "runAfter": {
+                    "Initialize_variables": [
+                        "Succeeded"
+                    ]
+                },
+                "type": "Scope"
+            },
+            "Notify_Failure_Scope": {
+                "actions": {
+                    "Send_an_email_(V2)": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['office365']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                "Subject": "❗Post-PATCH WORKFLOW FAILED – @{parameters('customerName')} |@{variables('maintenenceConfig')} ",
+                                "Body": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Post Patch Workflow run has failed for the maintenance config:<br>@{variables('maintenenceConfig')}<br><br>Details:</p><br><p class=\"editor-paragraph\">Customer Name: @{parameters('customerName')}</p><p class=\"editor-paragraph\">Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}</p><p class=\"editor-paragraph\">run ID: @{workflow()?['run']?['name']}</p><br><p class=\"editor-paragraph\"><br>Please investigate.</p>",
+                                "Importance": "Normal"
+                            },
+                            "path": "/v2/Mail"
+                        }
+                    },
+                    "Post_message_in_a_chat_or_channel": {
+                        "runAfter": {
+                            "Send_an_email_(V2)": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['teams']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "recipient": "@parameters('teamsFailureRecipient')",
+                                "messageBody": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Post Patch Workflow run has failed for the maintenance config<br>@{variables('maintenenceConfig')}<br><br><br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br><br>Please investigate.</p><br>"
+                            },
+                            "path": "/beta/teams/conversation/message/poster/@{encodeURIComponent('User')}/location/@{encodeURIComponent('Group chat')}"
+                        }
+                    }
+                },
+                "runAfter": {
+                    "Post_Patch_Main_Run": [
+                        "TimedOut",
+                        "Failed"
+                    ]
+                },
+                "type": "Scope"
+            },
+            "Initialize_variables": {
+                "runAfter": {
+                    "Retreiving_Message-Text_as_JSON1": [
+                        "Succeeded"
+                    ]
+                },
+                "type": "InitializeVariable",
+                "inputs": {
+                    "variables": [
+                        {
+                            "name": "correlationID",
+                            "type": "string",
+                            "value": "@{body('Retreiving_Message-Text_as_JSON1')?['data']?['CorrelationId']}"
+                        },
+                        {
+                            "name": "StartDateTime",
+                            "type": "string",
+                            "value": "@{body('Retreiving_Message-Text_as_JSON1')?['data']?['StartDateTime']}"
+                        },
+                        {
+                            "name": "maintenenceConfig",
+                            "type": "string",
+                            "value": "@{body('Retreiving_Message-Text_as_JSON1')?['subject']}"
+                        },
+                        {
+                            "name": "subscriptionIds",
+                            "type": "array",
+                            "value": "@body('Retreiving_Message-Text_as_JSON1')?['data']?['ResourceSubscriptionIds']"
+                        },
+                        {
+                            "name": "turnedOFFVMs",
+                            "type": "array"
+                        },
+                        {
+                            "name": "messageID",
+                            "type": "string",
+                            "value": "@{triggerBody()?['MessageId']}"
+                        },
+                        {
+                            "name": "popReceipt",
+                            "type": "string",
+                            "value": "@{triggerBody()?['PopReceipt']}"
+                        },
+                        {
+                            "name": "status",
+                            "type": "string",
+                            "value": "@{body('Retreiving_Message-Text_as_JSON1')?['data']?['Status']}"
+                        },
+                        {
+                            "name": "EndDateTime",
+                            "type": "string",
+                            "value": "@{body('Retreiving_Message-Text_as_JSON1')?['data']?['EndDateTime']}"
+                        }
+                    ]
+                }
+            },
+            "Retreiving_Message-Text_as_JSON1": {
+                "runAfter": {
+                    "originalMessageText": [
+                        "Succeeded"
+                    ]
+                },
+                "type": "ParseJson",
+                "inputs": {
+                    "content": "@variables('originalMessageText')",
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            },
+                            "topic": {
+                                "type": "string"
+                            },
+                            "subject": {
+                                "type": "string"
+                            },
+                            "data": {
+                                "type": "object",
+                                "properties": {
+                                    "CorrelationId": {
+                                        "type": "string"
+                                    },
+                                    "MaintenanceConfigurationId": {
+                                        "type": "string"
+                                    },
+                                    "StartDateTime": {
+                                        "type": "string"
+                                    },
+                                    "EndDateTime": {
+                                        "type": "string"
+                                    },
+                                    "CancellationCutOffDateTime": {
+                                        "type": "string"
+                                    },
+                                    "ResourceSubscriptionIds": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "Status": {
+                                        "type": "string"
+                                    }
+                                }
+                            },
+                            "eventType": {
+                                "type": "string"
+                            },
+                            "dataVersion": {
+                                "type": "string"
+                            },
+                            "metadataVersion": {
+                                "type": "string"
+                            },
+                            "eventTime": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "originalMessageText": {
+                "runAfter": {},
+                "type": "InitializeVariable",
+                "inputs": {
+                    "variables": [
+                        {
+                            "name": "originalMessageText",
+                            "type": "string",
+                            "value": "@{triggerBody()?['MessageText']}"
+                        }
+                    ]
+                }
+            },
+            "Notify_Faiiled_to_retrieve_originalMessageText_Scope": {
+                "actions": {
+                    "Send_an_email_(V2)_-_originalMessageTextFailure": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['office365']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                "Subject": "❗POST-PATCH WORKFLOW FAILED | @{parameters('customerName')} | Failed to retrieve originalMessageText Scope",
+                                "Body": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Post-Patch Logic App run has failed in Account - @{parameters('customerName')}<br>Please check the post aum-postmaintenance-logs queue and Run History.</p><br><p class=\"editor-paragraph\">Details:</p><br><p class=\"editor-paragraph\">Message ID: @{triggerBody()?['MessageId']}</p><p class=\"editor-paragraph\">Customer: @{parameters('customerName')}</p><p class=\"editor-paragraph\">Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>",
+                                "Importance": "Normal"
+                            },
+                            "path": "/v2/Mail"
+                        }
+                    },
+                    "Post_message_in_a_chat__-_Notify_Failed_to_retrieve_originalMessageText": {
+                        "runAfter": {
+                            "Send_an_email_(V2)_-_originalMessageTextFailure": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['teams']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "recipient": "@parameters('teamsFailureRecipient')",
+                                "messageBody": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Post-Patch Logic App run has failed for the customer: @{parameters('customerName')}<br><br>Details:<br>Please check the post aum-postmaintenance-logs queue</p><p class=\"editor-paragraph\">Failure Step: Failed to retrieve originalMessageText Scope</p><br><p class=\"editor-paragraph\">Message ID: @{triggerBody()?['MessageId']}</p><p class=\"editor-paragraph\">Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>"
+                            },
+                            "path": "/beta/teams/conversation/message/poster/@{encodeURIComponent('User')}/location/@{encodeURIComponent('Group chat')}"
+                        }
+                    },
+                    "Put_a_message_on_aum-postmaintenance-logs_queue-Failed_to_retrieve_originalMessa": {
+                        "runAfter": {
+                            "Post_message_in_a_chat__-_Notify_Failed_to_retrieve_originalMessageText": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": "@variables('originalMessageText')",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('postMaintenanceLogsQueue'))}/messages"
+                        }
+                    },
+                    "Delete_message_from_aum-postmaintenance_queue-Failed_to_retrieve_originalMessage": {
+                        "runAfter": {
+                            "Put_a_message_on_aum-postmaintenance-logs_queue-Failed_to_retrieve_originalMessa": [
+                                "Succeeded",
+                                "Failed",
+                                "TimedOut"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "delete",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('postMaintenanceMainQueue'))}/messages/@{encodeURIComponent(triggerBody()?['MessageId'])}",
+                            "queries": {
+                                "popreceipt": "@triggerBody()?['PopReceipt']"
+                            }
+                        }
+                    }
+                },
+                "runAfter": {
+                    "originalMessageText": [
+                        "TimedOut",
+                        "Failed"
+                    ]
+                },
+                "type": "Scope"
+            },
+            "Notify_Failure_Scope-Retreiving_Message-Text_as_JSON1": {
+                "actions": {
+                    "Send_an_email_(V2)_-_Failed_Retreiving_Message-Text_as_JSON1": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['office365']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "To": "@{parameters('primaryContact1')},@{parameters('primaryContact2')}",
+                                "Subject": "❗POST-PATCH WORKFLOW FAILED | | @{parameters('customerName')} | Failure Retreiving Message-Text as JSON1",
+                                "Body": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Post-Patch Logic App run has failed in Account - @{parameters('customerName')}</p><p class=\"editor-paragraph\">Please check the post aum-postmaintenance-logs queue</p><br><p class=\"editor-paragraph\">Details:</p><br><p class=\"editor-paragraph\">Message ID: @{triggerBody()?['MessageId']}</p><p class=\"editor-paragraph\">Failure Scope-Retreiving Message-Text as JSON1</p><p class=\"editor-paragraph\">Customer: @{parameters('customerName')}</p><p class=\"editor-paragraph\">Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br></p><br><p class=\"editor-paragraph\">Please investigate.</p>",
+                                "Importance": "Normal"
+                            },
+                            "path": "/v2/Mail"
+                        }
+                    },
+                    "Post_message_in_a_chat__-_Notify_Failure_Scope-Retreiving_Message-Text_as_JSON1": {
+                        "runAfter": {
+                            "Send_an_email_(V2)_-_Failed_Retreiving_Message-Text_as_JSON1": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['teams']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "recipient": "@parameters('teamsFailureRecipient')",
+                                "messageBody": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Post-Patch Logic App run has failed for the customer: @{parameters('customerName')}<br><br>Details:</p><br><p class=\"editor-paragraph\">Failure Scope-Retreiving Message-Text as JSON1</p><br><p class=\"editor-paragraph\">Message ID: @{triggerBody()?['MessageId']}</p><p class=\"editor-paragraph\">Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>"
+                            },
+                            "path": "/beta/teams/conversation/message/poster/@{encodeURIComponent('User')}/location/@{encodeURIComponent('Group chat')}"
+                        }
+                    },
+                    "Put_a_message_on_aum-postmaintenance-logs_queue-Failed_Retreiving_MsgText_json": {
+                        "runAfter": {
+                            "Post_message_in_a_chat__-_Notify_Failure_Scope-Retreiving_Message-Text_as_JSON1": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": "@variables('originalMessageText')",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('postMaintenanceLogsQueue'))}/messages"
+                        }
+                    },
+                    "Delete_message_from_aum-postmaintenance_queue-Failed_Retreiving_MsgText_json": {
+                        "runAfter": {
+                            "Put_a_message_on_aum-postmaintenance-logs_queue-Failed_Retreiving_MsgText_json": [
+                                "Succeeded",
+                                "Failed",
+                                "TimedOut"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "delete",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('postMaintenanceMainQueue'))}/messages/@{encodeURIComponent(triggerBody()?['MessageId'])}",
+                            "queries": {
+                                "popreceipt": "@triggerBody()?['PopReceipt']"
+                            }
+                        }
+                    }
+                },
+                "runAfter": {
+                    "Retreiving_Message-Text_as_JSON1": [
+                        "TimedOut",
+                        "Failed"
+                    ]
+                },
+                "type": "Scope"
+            },
+            "Notify_Failure_Scope-Initialize_variables": {
+                "actions": {
+                    "Send_an_email_(V2)_-_Initialize_variables_Failure": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['office365']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "To": "@{parameters('primaryContact1')}, @{parameters('primaryContact2')}",
+                                "Subject": "❗POST-PATCH WORKFLOW FAILED | | @{parameters('customerName')} | Failure Initialize variables",
+                                "Body": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Post-Patch Logic App run has failed in Account - @{parameters('customerName')}<br>Please check the post aum-postmaintenance-logs queue<br><br>Details:<br><br>Message ID: @{triggerBody()?['MessageId']}<br>Failure Scope-Initialise variables<br>Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>",
+                                "Importance": "Normal"
+                            },
+                            "path": "/v2/Mail"
+                        }
+                    },
+                    "Post_message_in_a_chat__-_Notify_Failed_to_Initialize_variables": {
+                        "runAfter": {
+                            "Send_an_email_(V2)_-_Initialize_variables_Failure": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['teams']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": {
+                                "recipient": "@parameters('teamsFailureRecipient')",
+                                "messageBody": "<p class=\"editor-paragraph\">Hello Team,<br><br>The Post-Patch Logic App run has failed for the customer: @{parameters('customerName')}<br><br>Details:<br><br>Failure Scope-Initialize variables<br><br>Message ID: @{triggerBody()?['MessageId']}<br>Customer: @{parameters('customerName')}<br>Logic App Name:@{workflow()?['name']}<br>subscription: @{split(workflow()?['id'],'/')[2]}<br>run ID: @{workflow()?['run']?['name']}<br><br>Please investigate.</p>"
+                            },
+                            "path": "/beta/teams/conversation/message/poster/@{encodeURIComponent('User')}/location/@{encodeURIComponent('Group chat')}"
+                        }
+                    },
+                    "Put_a_message_on_aum-postmaintenance-logs-Notify_Failed_to_Initialize_variables": {
+                        "runAfter": {
+                            "Post_message_in_a_chat__-_Notify_Failed_to_Initialize_variables": [
+                                "Succeeded"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "post",
+                            "body": "@variables('originalMessageText')",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('postMaintenanceLogsQueue'))}/messages"
+                        }
+                    },
+                    "Delete_message_from_aum-postmaintenance_queue-Failed_to_Initialize_variable": {
+                        "runAfter": {
+                            "Put_a_message_on_aum-postmaintenance-logs-Notify_Failed_to_Initialize_variables": [
+                                "Succeeded",
+                                "TimedOut",
+                                "Failed"
+                            ]
+                        },
+                        "type": "ApiConnection",
+                        "inputs": {
+                            "host": {
+                                "connection": {
+                                    "name": "@parameters('$connections')['azurequeues']['connectionId']"
+                                }
+                            },
+                            "method": "delete",
+                            "path": "/v2/storageAccounts/@{encodeURIComponent(encodeURIComponent(parameters('storageAccountName')))}/queues/@{encodeURIComponent(parameters('postMaintenanceMainQueue'))}/messages/@{encodeURIComponent(triggerBody()?['MessageId'])}",
+                            "queries": {
+                                "popreceipt": "@triggerBody()?['PopReceipt']"
+                            }
+                        }
+                    }
+                },
+                "runAfter": {
+                    "Initialize_variables": [
+                        "TimedOut",
+                        "Failed"
+                    ]
+                },
+                "type": "Scope"
+            }
+        },
+        "outputs": {},
+        "parameters": {
+            "customerName": {
+                "defaultValue": "Customer Name",
+                "type": "String"
+            },
+            "primaryContact1": {
+                "defaultValue": "<primary-contact@example.com>",
+                "type": "String"
+            },
+            "primaryContact2": {
+                "defaultValue": "<secondary-contact@example.com>",
+                "type": "String"
+            },
+            "storageAccountName": {
+                "defaultValue": "<storage-account-name>",
+                "type": "String"
+            },
+            "postMaintenanceMainQueue": {
+                "defaultValue": "aum-postmaintenance",
+                "type": "String"
+            },
+            "postMaintenanceLogsQueue": {
+                "defaultValue": "aum-postmaintenance-logs",
+                "type": "String"
+            },
+            "teamsFailureRecipient": {
+                "defaultValue": "<teams-chat-or-channel-id>",
+                "type": "String"
+            },
+            "$connections": {
+                "type": "Object",
+                "defaultValue": {}
+            }
+        }
+    },
+    "parameters": {
+        "$connections": {
+            "type": "Object",
+            "value": {
+                "azurequeues": {
+                    "id": "/subscriptions/<subscription-id>/providers/Microsoft.Web/locations/<region>/managedApis/azurequeues",
+                    "connectionId": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Web/connections/azurequeues",
+                    "connectionName": "azurequeues",
+                    "connectionProperties": {
+                        "authentication": {
+                            "type": "ManagedServiceIdentity"
+                        }
+                    }
+                },
+                "office365": {
+                    "id": "/subscriptions/<subscription-id>/providers/Microsoft.Web/locations/<region>/managedApis/office365",
+                    "connectionId": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Web/connections/office365",
+                    "connectionName": "office365"
+                },
+                "teams": {
+                    "id": "/subscriptions/<subscription-id>/providers/Microsoft.Web/locations/<region>/managedApis/teams",
+                    "connectionId": "/subscriptions/<subscription-id>/resourceGroups/<resource-group-name>/providers/Microsoft.Web/connections/teams",
+                    "connectionName": "teams"
+                }
+            }
+        }
+    }
+}
