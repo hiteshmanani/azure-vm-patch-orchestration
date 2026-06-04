@@ -23,7 +23,6 @@ These workflow definitions preserve the implemented queue-trigger pattern:
 AUM maintenance event -> Event Grid -> Storage Queue -> Logic App queue trigger
 ```
 
-Do not convert these workflows back to public HTTP request triggers unless the ingress model is intentionally redesigned and reviewed.
 
 ## Naming Standards
 

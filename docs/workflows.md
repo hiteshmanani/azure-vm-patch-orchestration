@@ -19,10 +19,6 @@ The pre-maintenance event is used for preparation. The post-maintenance event is
 
 ## Pre-Patch Flow
 
-![Pre-patch workflow](../images/pre-patch-flow.svg)
-
-Detailed workflow visual:
-
 <img src="../images/Pre-Patch Automation - visual selection (4).png" alt="Detailed pre-patch workflow">
 
 Sequence:

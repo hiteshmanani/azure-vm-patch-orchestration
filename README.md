@@ -1,12 +1,10 @@
 # Azure VM Patch Orchestration
 
-Enterprise-style Azure operations automation for Azure Update Manager patch windows.
+Azure operations automation for Azure Update Manager patch windows.
 
 ## Origin
 
-This project originated from Azure managed services work at Bespin Global MEA, where cloud operations and service desk teams supported recurring Azure VM patch cycles across customer environments. The public version of this repo is sanitized and generalized so the pattern can be reviewed, adapted, and reused without exposing customer, tenant, subscription, or internal operations data.
-
-This is documented as an operations automation project, not as a generic Azure demo.
+This project originated from Azure managed services work at Bespin Global MEA, where cloud operations and service desk teams supported recurring Azure VM patch cycles across customer environments. 
 
 ## Who This Is For
 
@@ -16,7 +14,6 @@ This repo is written for engineers and operations teams who already run, or are 
 - Cloud Operations Center, NOC, and service desk teams
 - Enterprise Azure platform teams
 - Azure engineers responsible for patch automation
-- Technical reviewers evaluating a real Azure operations automation pattern
 
 ## The Operations Problem
 
@@ -42,7 +39,7 @@ This repo provides a reference implementation for two event-driven workflows:
 
 The workflows are provided as sanitized Logic App Consumption JSON definitions in [`workflows/`](workflows/). They are intended as starting artifacts that engineers can import, parameterize, and adapt to their Azure environment.
 
-## Azure Update Manager Context
+## Azure Update Manager 
 
 Azure Update Manager is the Azure service that assesses update compliance and coordinates patch installation for Azure VMs and supported hybrid machines.
 
@@ -68,8 +65,8 @@ Microsoft documents Azure Update Manager eventing with Event Grid and downstream
 | ARM REST API | Azure Resource Manager control-plane API. | Starts VMs and creates Restore Point Collection / Restore Point resources. |
 | Managed Identity | Azure identity assigned to a resource. | Lets Logic Apps call Azure APIs without secrets in workflow JSON. |
 | VM Restore Points | Azure compute rollback snapshot capability. | Creates a pre-patch rollback guardrail for in-scope VMs. |
-| Office 365 connector | Logic App connector for email. | Sends pre-patch and post-patch notifications. |
-| Microsoft Teams connector | Logic App connector for Teams messages. | Sends failure alerts to an operations recipient. |
+| Office 365 connector | Logic App connector for email. | Sends pre-patch and post-patch notifications to ops teams. |
+| Microsoft Teams connector | Logic App connector for Teams messages. | Sends failure alerts to ops teams. |
 
 ## Why These Components
 
@@ -78,7 +75,7 @@ Microsoft documents Azure Update Manager eventing with Event Grid and downstream
 | Use AUM events instead of a fixed schedule inside Logic Apps | Keeps automation tied to the actual maintenance configuration lifecycle. |
 | Route through Event Grid | Uses Azure-native event delivery from the maintenance event source. |
 | Deliver to Storage Queue before Logic Apps | Avoids exposing a public Logic App HTTP webhook URL for inbound patch events. |
-| Keep a copy of the original queue message | Preserves the source payload for troubleshooting after the main message is deleted. |
+| Keep a copy of the original queue message | Preserves the source payload for Auditing and troubleshooting after the main message is deleted. |
 | Use Azure Resource Graph | Avoids maintaining a separate VM inventory or reporting database for patch runs. |
 | Use Managed Identity for Azure operations | Keeps secrets out of workflow definitions and supports Azure RBAC. |
 | Keep pre-patch and post-patch workflows separate | Makes timing, permissions, failures, and notifications easier to operate. |
@@ -114,6 +111,8 @@ AUM PreMaintenanceEvent
 -> Send pre-patch notification
 ```
 
+<img src="../images/Pre-Patch Automation - visual selection (4).png" alt="Detailed pre-patch workflow"
+
 Post-patch workflow:
 
 ```text
@@ -126,6 +125,8 @@ AUM PostMaintenanceEvent
 -> Build HTML and CSV reports
 -> Send post-patch notification
 ```
+
+![Post-patch workflow](../images/post-patch-flow.svg)
 
 ## Event Payloads and KQL
 

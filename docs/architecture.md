@@ -57,7 +57,7 @@ The design assumes a per-customer or per-environment deployment pattern:
 - Event Grid subscriptions for the relevant maintenance configuration events
 - Managed identities scoped to the target environment
 
-## Azure Update Manager Context
+## Azure Update Manager 
 
 Azure Update Manager assesses and installs updates through Azure-managed and VM-side components. Patch compliance and installation result data is available through Azure Resource Graph.
 

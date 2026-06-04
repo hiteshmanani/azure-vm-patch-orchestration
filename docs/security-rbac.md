@@ -87,5 +87,4 @@ Do not describe the deployment as fully private unless storage, connector, monit
 
 - Keep Logic App run history retention aligned with operational audit needs.
 - Keep log queues protected with the same care as the main queues because they store original Event Grid payloads.
-- Do not put customer-sensitive notes or incident details into notification templates.
 - If reports are forwarded into ITSM, CRM, or dashboards, treat that as a separate data-sharing path.
