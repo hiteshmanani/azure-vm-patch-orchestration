@@ -4,7 +4,7 @@ Azure operations automation for Azure Update Manager patch windows.
 
 ## Origin
 
-This project originated from Azure managed services work at Bespin Global MEA, where cloud operations and service desk teams supported recurring Azure VM patch cycles across customer environments. 
+This project originated from my time working with the Azure managed services work at Bespin Global MEA, where cloud operations and service desk teams supported recurring Azure VM patch cycles across customer environments. 
 
 ## Who This Is For
 
@@ -111,7 +111,7 @@ AUM PreMaintenanceEvent
 -> Send pre-patch notification
 ```
 
-<img src="../images/Pre-Patch Automation - visual selection (4).png" alt="Detailed pre-patch workflow"
+![pre-patch workflow](images/Pre-Patch-Automation-visual-selection.png)
 
 Post-patch workflow:
 
@@ -126,7 +126,7 @@ AUM PostMaintenanceEvent
 -> Send post-patch notification
 ```
 
-![Post-patch workflow](../images/post-patch-flow.svg)
+![Post-patch workflow](images/post-patch-flow.svg)
 
 ## Event Payloads and KQL
 
